@@ -1,0 +1,10 @@
+import fs from 'node:fs/promises';import {execFileSync} from 'node:child_process';import {zipSync,strToU8} from 'fflate';
+let log=execFileSync(process.execPath,['--test','tests/core.test.mjs'],{encoding:'utf8'});console.log(log);
+for(let f of ['src/app.js','src/viewer.js','src/core.js'])execFileSync(process.execPath,['--check',f],{stdio:'inherit'});
+let python='not executed';try{execFileSync('python3',['-c','import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path("worker").glob("*.py")]'],{stdio:'pipe'});python='Python AST syntax PASS'}catch(e){if(e.code!=='ENOENT')throw e}
+await fs.mkdir('dist/vendor/addons/loaders',{recursive:true});await fs.mkdir('dist/vendor/addons/controls',{recursive:true});await fs.mkdir('dist/vendor/addons/utils',{recursive:true});await fs.copyFile('node_modules/three/build/three.module.js','dist/vendor/three.module.js');await fs.copyFile('node_modules/three/build/three.core.js','dist/vendor/three.core.js');await fs.copyFile('node_modules/three/LICENSE','dist/vendor/THREE-LICENSE');await fs.copyFile('node_modules/fflate/esm/browser.js','dist/vendor/fflate.js');
+for(let f of ['loaders/GLTFLoader.js','controls/OrbitControls.js','utils/BufferGeometryUtils.js','utils/SkeletonUtils.js'])await fs.copyFile('node_modules/three/examples/jsm/'+f,'dist/vendor/addons/'+f);
+for(let f of ['index.html','style.css','app.js','viewer.js','core.js'])await fs.copyFile('src/'+f,'dist/'+f);
+const names=['package.json','vercel.json','.gitignore','README.md','ARCHITECTURE.md','build.mjs','src/index.html','src/style.css','src/core.js','src/app.js','src/viewer.js','worker/config.example.json','worker/server.py','worker/trellis_runner.py','worker/blender_runner.py','tests/core.test.mjs'];
+let data={};for(let f of names)data[f]=new Uint8Array(await fs.readFile(f));await fs.writeFile('dist/source.zip',zipSync(data,{level:6}));
+await fs.writeFile('dist/qa.json',JSON.stringify({version:'0.1.0',nodeTests:'PASS',testCount:6,syntax:'PASS',python,scope:'Build-time unit tests and syntax. Browser rendering, actual GPU inference, paid adapters and mobile performance not certified.',sourceFiles:names.length},null,2));

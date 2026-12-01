@@ -1,0 +1,31 @@
+{
+  "triposr": {
+    "root": "/path/TripoSR",
+    "python": "/path/triposr-venv/bin/python"
+  },
+  "trellis2": {
+    "root": "/path/TRELLIS.2",
+    "python": "/path/trellis2-env/bin/python"
+  },
+  "trellis1": {
+    "root": "/path/TRELLIS",
+    "python": "/path/trellis-env/bin/python"
+  },
+  "blender": {
+    "executable": "blender"
+  },
+  "comfyui": {
+    "url": "http://127.0.0.1:8188",
+    "workflow": "/path/workflow-api.json"
+  },
+  "hunyuan": {
+    "runner": [
+      "/path/python",
+      "/path/your_verified_runner.py"
+    ],
+    "territoryApproved": false
+  },
+  "cloud": {
+    "allowPaid": false
+  }
+}

@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {fixture,inspectGLB,qa,manifest,cleanId,ENGINES} from '../src/core.js';
+test('valid self-contained GLB: actual geometry metrics',()=>{let m=inspectGLB(fixture());assert.equal(m.triangles,1);assert.equal(m.vertices,3);assert.deepEqual(m.errors,[])});
+test('truncated / wrong GLB rejected',()=>{assert.throws(()=>inspectGLB(fixture().subarray(0,50)));let b=fixture();b[0]=0;assert.throws(()=>inspectGLB(b))});
+test('unreviewed asset cannot be released',()=>{let a={assetId:'A',version:1,filename:'a.glb',kind:'model',type:'prop',hash:'a',source:'self',license:'MIT',metrics:inspectGLB(fixture()),status:'draft'};assert(!qa(a).pass);assert.throws(()=>manifest([a],true))});
+test('reviewed valid prop allowed; character must have skin and animation',()=>{let a={assetId:'A',version:1,filename:'a.glb',kind:'model',type:'prop',hash:'a',source:'self',license:'MIT',metrics:inspectGLB(fixture()),status:'approved',review:{rights:true,visual:true,runtime:true,owner:true}};assert(qa(a,a.review).pass);assert.equal(manifest([a],true).assets[0].path,'assets/A/v1/a.glb');a.type='character';assert(!qa(a,a.review).pass)});
+test('license gate for Hunyuan',()=>{let a={hash:'a',source:'self',license:'reviewed',engine:'hunyuan',kind:'image'};let r={rights:true,visual:true,runtime:true,owner:true};assert(!qa(a,r).pass);assert(qa(a,{...r,territory:true}).pass)});
+test('engine registry distinguishes local, restricted, paid and manual',()=>{assert.equal(ENGINES.length,14);assert.equal(ENGINES.filter(e=>e.type==='paid').length,3);assert.equal(new Set(ENGINES.map(e=>e.id)).size,14);assert.equal(cleanId('../SR Z01'),'-SR-Z01')});
