@@ -36,12 +36,12 @@ def configured(engine):
     c=CFG.get(engine,{})
     if engine=="free-auto":return any(configured(n) for n in GATE.candidates())
     if engine=="hf-trellis":return GATE.eligible(engine)
-    if engine=="tripo":return bool(CFG.get("cloud",{}).get("allowPaid") and os.environ.get("TRIPO_API_KEY") and c.get("downloadHosts"))
+    if engine=="tripo":return bool(CFG.get("cloud",{}).get("allowPaid") is True and os.environ.get("TRIPO_API_KEY") and isinstance(c.get("downloadHosts"),list) and c["downloadHosts"])
     if engine in ("trellis2","trellis1","triposr"): return Path(c.get("root","/nonexistent")).is_dir() and executable(c.get("python"))
     if engine=="blender": return executable(c.get("executable","blender"))
     if engine=="comfyui": return bool(c.get("workflow") and Path(c["workflow"]).is_file() and c.get("url"))
     if engine=="hunyuan": return bool(c.get("territoryApproved") and c.get("runner") and executable(c["runner"][0]))
-    if engine in PAID: return bool(CFG.get("cloud",{}).get("allowPaid") and os.environ.get("FAL_KEY" if engine=="fal" else "MESHY_API_KEY"))
+    if engine in PAID: return bool(CFG.get("cloud",{}).get("allowPaid") is True and os.environ.get("FAL_KEY" if engine=="fal" else "MESHY_API_KEY"))
     return False
 def run(cmd,cwd,job):
     # No shell. Commands and interpreters come from trusted local config.
@@ -68,7 +68,7 @@ def data_uri(path):
     return "data:"+("model/gltf-binary" if path.suffix==".glb" else mimetypes.guess_type(path.name)[0] or "application/octet-stream")+";base64,"+base64.b64encode(path.read_bytes()).decode()
 def cloud(job,paths,out):
     engine=job["engine"]; opts=job["options"]
-    if not opts["allowPaid"] or not CFG.get("cloud",{}).get("allowPaid"):raise PermissionError("Paid tasks disabled")
+    if opts["allowPaid"] is not True or CFG.get("cloud",{}).get("allowPaid") is not True:raise PermissionError("Paid tasks disabled")
     if engine=="tripo":
         tripo_generate(paths[0],out/"model.glb",lambda **kw:update(job,**kw),os.environ["TRIPO_API_KEY"],CFG["tripo"]["downloadHosts"]);return
     if engine=="fal":
@@ -193,6 +193,7 @@ def submit(body):
     if not isinstance(body,dict):raise ValueError("Invalid JSON")
     eng=body.get("engine")
     if eng not in ENGINES or not configured(eng):raise ValueError("Adapter not configured")
+    if eng in ("free-auto","hf-trellis") and body.get("publicConsent") is not True:raise PermissionError("Explicit public image upload consent required")
     if eng in PAID and body.get("allowPaid") is not True:raise PermissionError("Explicit paid consent required")
     if eng=="hunyuan" and body.get("territory") is not True:raise PermissionError("License review required")
     items=body.get("inputs",[]);image=eng not in ("blender","meshy-rig");allowed=IMAGES if image else MODELS
