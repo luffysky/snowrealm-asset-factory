@@ -1,13 +1,13 @@
 """Fail-closed provider registry and persistent local attempt quotas.
 Free public compute is not guaranteed availability or commercial permission.
 """
-import json, time, threading
+import json, threading
 from pathlib import Path
 from datetime import datetime, timezone
 
 PROVIDERS = {
- "hf-trellis": {"kind":"public-space","space":"trellis-community/TRELLIS","api":"/generate_and_extract_glb","billing":"unverified","license":"review","source":"https://huggingface.co/spaces/trellis-community/TRELLIS","dailyLimit":3},
- "hf-trellis2": {"kind":"public-space","space":"microsoft/TRELLIS.2","billing":"unverified","license":"review","source":"https://huggingface.co/spaces/microsoft/TRELLIS.2","dailyLimit":2},
+ "hf-trellis": {"kind":"public-space","space":"trellis-community/TRELLIS","api":"/generate_and_extract_glb","billing":"anonymous-zero-gpu-quota","license":"review","source":"https://huggingface.co/spaces/trellis-community/TRELLIS","dailyLimit":1},
+ "hf-trellis2": {"kind":"public-space","space":"microsoft/TRELLIS.2","billing":"unverified","license":"review","source":"https://huggingface.co/spaces/microsoft/TRELLIS.2","dailyLimit":1},
  "tripo": {"kind":"commercial","billing":"paid","license":"review","source":"https://developers.tripo3d.ai/en/pricing","dailyLimit":0},
  "trellis2": {"kind":"local","billing":"local","license":"review","dailyLimit":0},
  "trellis1": {"kind":"local","billing":"local","license":"review","dailyLimit":0},
@@ -20,9 +20,9 @@ class Gateway:
     p=PROVIDERS.get(name,{})
     c=self.config.get(name,{})
     if p.get("kind")=="local":return c.get("enabled") is True
-    return (p.get("kind")=="public-space" and c.get("enabled") is True
+    return (p.get("kind")=="public-space" and name=="hf-trellis" and c.get("enabled") is True
             and c.get("freeVerified") is True and c.get("termsReviewed") is True
-            and bool(c.get("reviewEvidence")) and bool(c.get("reviewDate")))
+            and c.get("anonymousOnly") is True and bool(c.get("reviewEvidence")) and bool(c.get("reviewDate")))
  def _read(self):
     if not self.path.exists():return {}
     data=json.loads(self.path.read_text("utf-8"))
