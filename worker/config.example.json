@@ -27,5 +27,33 @@
   },
   "cloud": {
     "allowPaid": false
+  },
+  "freeGateway": {
+    "hf-trellis": {
+      "enabled": true,
+      "anonymousOnly": true,
+      "freeVerified": true,
+      "termsReviewed": true,
+      "reviewEvidence": "https://huggingface.co/docs/hub/spaces-zerogpu ; https://huggingface.co/terms-of-service ; https://huggingface.co/spaces/trellis-community/TRELLIS/blob/main/README.md",
+      "reviewDate": "2026-12-02",
+      "dailyLimit": 1
+    },
+    "hf-trellis2": {
+      "enabled": false,
+      "reason": "Stateful two-stage API not verified; anonymous GPU quota may be insufficient"
+    },
+    "trellis2": {
+      "enabled": true
+    },
+    "trellis1": {
+      "enabled": true
+    },
+    "triposr": {
+      "enabled": true
+    }
+  },
+  "tripo": {
+    "downloadHosts": [],
+    "note": "Only explicitly verified provider CDN hostnames; paid requests disabled by default."
   }
 }

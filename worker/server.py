@@ -4,6 +4,8 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.parse import urlparse, unquote, quote
+from free_gateway import Gateway, PROVIDERS
+from online_providers import hf_generate, tripo_generate, glb_check, BeforeSubmit, TerminalFailure, Uncertain
 ROOT=Path(__file__).resolve().parent.parent
 DATA=ROOT/".factory-data"; DATA.mkdir(exist_ok=True)
 CONFIG=ROOT/"worker"/"config.local.json"
@@ -14,8 +16,9 @@ ORIGINS={"http://127.0.0.1:"+str(PORT),"http://localhost:"+str(PORT),"https://sn
 ORIGINS.update(x.strip() for x in os.environ.get("FACTORY_WEB_ORIGINS","").split(",") if x.strip())
 MAX_BODY=115*1024*1024; MAX_FILE=100*1024*1024
 IMAGES={".jpg",".jpeg",".png",".webp"}; MODELS={".glb",".fbx",".obj"}
-ENGINES={"trellis2","trellis1","triposr","blender","comfyui","hunyuan","fal","meshy","meshy-rig"}
-PAID={"fal","meshy","meshy-rig"}
+ENGINES={"free-auto","hf-trellis","tripo","trellis2","trellis1","triposr","blender","comfyui","hunyuan","fal","meshy","meshy-rig"}
+PAID={"fal","meshy","meshy-rig","tripo"}
+GATE=Gateway(DATA/"free-quota.json",CFG.get("freeGateway",{}))
 JOBS={}; LOCK=threading.RLock(); Q=queue.Queue()
 def save(job):
     p=DATA/job["id"]/"status.json"; tmp=p.with_suffix(".tmp")
@@ -31,11 +34,14 @@ for path in DATA.glob("*/status.json"):
 def executable(s): return bool(s and (Path(s).is_file() or shutil.which(s)))
 def configured(engine):
     c=CFG.get(engine,{})
+    if engine=="free-auto":return any(configured(n) for n in GATE.candidates())
+    if engine=="hf-trellis":return GATE.eligible(engine)
+    if engine=="tripo":return bool(CFG.get("cloud",{}).get("allowPaid") is True and os.environ.get("TRIPO_API_KEY") and isinstance(c.get("downloadHosts"),list) and c["downloadHosts"])
     if engine in ("trellis2","trellis1","triposr"): return Path(c.get("root","/nonexistent")).is_dir() and executable(c.get("python"))
     if engine=="blender": return executable(c.get("executable","blender"))
     if engine=="comfyui": return bool(c.get("workflow") and Path(c["workflow"]).is_file() and c.get("url"))
     if engine=="hunyuan": return bool(c.get("territoryApproved") and c.get("runner") and executable(c["runner"][0]))
-    if engine in PAID: return bool(CFG.get("cloud",{}).get("allowPaid") and os.environ.get("FAL_KEY" if engine=="fal" else "MESHY_API_KEY"))
+    if engine in PAID: return bool(CFG.get("cloud",{}).get("allowPaid") is True and os.environ.get("FAL_KEY" if engine=="fal" else "MESHY_API_KEY"))
     return False
 def run(cmd,cwd,job):
     # No shell. Commands and interpreters come from trusted local config.
@@ -62,7 +68,9 @@ def data_uri(path):
     return "data:"+("model/gltf-binary" if path.suffix==".glb" else mimetypes.guess_type(path.name)[0] or "application/octet-stream")+";base64,"+base64.b64encode(path.read_bytes()).decode()
 def cloud(job,paths,out):
     engine=job["engine"]; opts=job["options"]
-    if not opts["allowPaid"] or not CFG.get("cloud",{}).get("allowPaid"):raise PermissionError("Paid tasks disabled")
+    if opts["allowPaid"] is not True or CFG.get("cloud",{}).get("allowPaid") is not True:raise PermissionError("Paid tasks disabled")
+    if engine=="tripo":
+        tripo_generate(paths[0],out/"model.glb",lambda **kw:update(job,**kw),os.environ["TRIPO_API_KEY"],CFG["tripo"]["downloadHosts"]);return
     if engine=="fal":
         import fal_client
         urls=[fal_client.upload_file(str(p)) for p in paths]
@@ -124,7 +132,29 @@ def comfy(job,paths,out):
     raise TimeoutError("ComfyUI timeout")
 def execute(job):
     engine=job["engine"];root=DATA/job["id"];paths=[root/"input"/x for x in job["inputs"]];out=root/"output";out.mkdir(exist_ok=True);c=CFG.get(engine,{});poly=job["options"]["polycount"]
-    if engine in PAID:cloud(job,paths,out)
+    if engine in ("free-auto","hf-trellis"):
+        candidates=GATE.candidates() if engine=="free-auto" else ["hf-trellis"]
+        attempts=[]
+        for name in candidates:
+            if not configured(name):continue
+            try:GATE.reserve(name)
+            except PermissionError:continue
+            attempts.append({"provider":name,"status":"running"});update(job,attempts=attempts,activeProvider=name,stage="preflight",progress=None)
+            try:
+                if name=="hf-trellis":hf_generate(paths[0],out/"model.glb",lambda **kw:update(job,**kw))
+                elif name=="triposr":
+                    cc=CFG[name];run([cc["python"],"run.py",paths[0],"--output-dir",out,"--model-save-format","glb"],cc["root"],job);shutil.copyfile(out/"0"/"mesh.glb",out/"model.glb")
+                elif name in ("trellis2","trellis1"):
+                    cc=CFG[name];run([cc["python"],ROOT/"worker"/"trellis_runner.py",name,paths[0],out/"model.glb",poly],cc["root"],job)
+                else:raise BeforeSubmit("Unsupported free adapter")
+                glb_check(out/"model.glb");attempts[-1]["status"]="succeeded";update(job,attempts=attempts,actualProvider=name);break
+            except (BeforeSubmit,TerminalFailure) as e:
+                attempts[-1]["status"]="rejected" if isinstance(e,BeforeSubmit) else "failed";update(job,attempts=attempts,providerTaskId=None);(out/"model.glb").unlink(missing_ok=True);continue
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ValueError,OSError) as e:
+                if name=="hf-trellis":raise Uncertain("HF result uncertain") from e
+                attempts[-1]["status"]="failed";update(job,attempts=attempts);(out/"model.glb").unlink(missing_ok=True);continue
+        else:raise RuntimeError("No eligible free provider succeeded; no paid fallback")
+    elif engine in PAID:cloud(job,paths,out)
     elif engine=="triposr":
         # Upstream direct GLB export uses vertex colors; texture baking is separate.
         run([c["python"],"run.py",paths[0],"--output-dir",out,"--model-save-format","glb"],c["root"],job)
@@ -146,23 +176,24 @@ def execute(job):
             if len(h)!=12 or h[:4]!=b"glTF" or int.from_bytes(h[4:8],"little")!=2 or int.from_bytes(h[8:12],"little")!=p.stat().st_size:raise ValueError("Invalid GLB output")
         outputs.append(p.name)
     if not outputs:raise RuntimeError("No supported output")
-    update(job,status="succeeded",message="Output ready for import and QA",outputs=outputs)
+    update(job,status="succeeded",stage="ready-for-review",progress=100,message="Output ready for import and QA",outputs=outputs)
 def loop():
     while True:
         job=Q.get()
         try:
-            update(job,status="running",message="Running configured adapter")
+            update(job,status="running",stage="running",progress=None,message="Running configured adapter")
             execute(job)
         except Exception as e:
             # Never echo provider response bodies, credentials, signed URLs or shell arguments.
             msg=type(e).__name__
             if job.get("providerTaskId"):msg+="; check saved provider task before retry"
-            update(job,status="failed",message=msg)
+            update(job,status="interrupted" if isinstance(e,Uncertain) else "failed",stage="reconcile" if isinstance(e,Uncertain) else "failed",message=msg)
         finally:Q.task_done()
 def submit(body):
     if not isinstance(body,dict):raise ValueError("Invalid JSON")
     eng=body.get("engine")
     if eng not in ENGINES or not configured(eng):raise ValueError("Adapter not configured")
+    if eng in ("free-auto","hf-trellis") and body.get("publicConsent") is not True:raise PermissionError("Explicit public image upload consent required")
     if eng in PAID and body.get("allowPaid") is not True:raise PermissionError("Explicit paid consent required")
     if eng=="hunyuan" and body.get("territory") is not True:raise PermissionError("License review required")
     items=body.get("inputs",[]);image=eng not in ("blender","meshy-rig");allowed=IMAGES if image else MODELS
@@ -187,7 +218,7 @@ def submit(body):
                 if suffix in (".jpg",".jpeg") and not raw.startswith(b"\xff\xd8"):raise ValueError("Invalid JPEG")
                 if suffix==".webp" and not (raw[:4]==b"RIFF" and raw[8:12]==b"WEBP"):raise ValueError("Invalid WEBP")
                 name="input-"+str(i)+suffix;(directory/"input"/name).write_bytes(raw);names.append(name)
-            job={"id":uid,"engine":eng,"status":"queued","message":"Waiting in local queue","created":time.time(),"inputs":names,"outputs":[],"options":{"polycount":poly,"height":height,"rig":body.get("rig") is True,"allowPaid":body.get("allowPaid") is True,"territory":body.get("territory") is True}}
+            job={"id":uid,"engine":eng,"status":"queued","stage":"queued","progress":0,"message":"Waiting in local queue","created":time.time(),"inputs":names,"outputs":[],"options":{"polycount":poly,"height":height,"rig":body.get("rig") is True,"allowPaid":body.get("allowPaid") is True,"territory":body.get("territory") is True}}
             save(job);JOBS[uid]=job;Q.put(job);return job
         except Exception:shutil.rmtree(directory,ignore_errors=True);raise
 class Handler(BaseHTTPRequestHandler):
@@ -220,7 +251,11 @@ class Handler(BaseHTTPRequestHandler):
         p=urlparse(self.path).path
         if p.startswith("/api/"):
             if not self.authorized():self.json(401,{"error":"Unauthorized"});return
-            if p=="/api/health":self.json(200,{"version":"0.1.0","engines":{x:{"ready":configured(x)} for x in ENGINES}});return
+            if p=="/api/health":self.json(200,{"version":"0.2.0","engines":{x:{"ready":configured(x)} for x in ENGINES}});return
+            if p=="/api/providers":
+                try:self.json(200,{"policy":"free-first","paidEnabled":CFG.get("cloud",{}).get("allowPaid") is True,"providers":GATE.status()})
+                except Exception:self.json(503,{"error":"Quota ledger unavailable; free calls blocked"})
+                return
             m=re.fullmatch(r"/api/jobs/([a-f0-9-]{36})(?:/files/([A-Za-z0-9._-]+))?",p)
             if not m or m[1] not in JOBS:self.json(404,{"error":"Not found"});return
             j=JOBS[m[1]]
